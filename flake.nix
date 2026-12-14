@@ -14,6 +14,11 @@
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
       mkPackage = pkgs: pkgs.callPackage ./package.nix { };
+      darwinModule = import ./nix/module.nix { inherit self; };
+      homeManagerModule = import ./nix/module.nix {
+        inherit self;
+        homeManager = true;
+      };
     in
     {
       packages = forAllSystems (
@@ -30,6 +35,16 @@
 
       overlays.default = final: _prev: {
         aranet-monitor = mkPackage final;
+      };
+
+      darwinModules = {
+        aranet-monitor = darwinModule;
+        default = darwinModule;
+      };
+
+      homeManagerModules = {
+        aranet-monitor = homeManagerModule;
+        default = homeManagerModule;
       };
 
       apps = forAllSystems (system: {
