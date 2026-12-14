@@ -1,0 +1,298 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Dry-run version without leading v (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      dmg_name: ${{ steps.meta.outputs.dmg_name }}
+      signed: ${{ steps.signing.outputs.signed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Run tests
+        run: swift test
+
+      - name: Resolve and validate version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          if [[ "$IS_TAG" == "true" ]]; then
+            RAW_VERSION="${REF_NAME#v}"
+          else
+            RAW_VERSION="${INPUT_VERSION#v}"
+          fi
+
+          if [[ ! "$RAW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release version '$RAW_VERSION' (expected semver like 0.1.0 or 0.1.0-rc.1)."
+            exit 1
+          fi
+
+          printf 'version=%s\n' "$RAW_VERSION" >> "$GITHUB_OUTPUT"
+          printf 'dmg_name=AranetMonitor-%s.dmg\n' "$RAW_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Developer ID signing
+        id: signing
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          DEVELOPER_ID_CERT_P12: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
+          DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+          APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          if [[ -z "$DEVELOPER_ID_CERT_P12" ]]; then
+            if [[ "$IS_TAG" == "true" ]]; then
+              echo "::error::Tagged releases require DEVELOPER_ID_CERT_P12, DEVELOPER_ID_CERT_PASSWORD, CODESIGN_IDENTITY, and App Store Connect notarization secrets."
+              exit 1
+            fi
+            echo "::warning::DEVELOPER_ID_CERT_P12 is not set; building ad-hoc signed DMG for manual dry run."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          for var in \
+            DEVELOPER_ID_CERT_PASSWORD \
+            CODESIGN_IDENTITY \
+            APP_STORE_CONNECT_KEY_P8 \
+            APP_STORE_CONNECT_KEY_ID \
+            APP_STORE_CONNECT_ISSUER_ID; do
+            if [[ -z "${!var}" ]]; then
+              echo "::error::DEVELOPER_ID_CERT_P12 is set, so $var must also be set."
+              exit 1
+            fi
+          done
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/aranet-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          trap 'rm -f "$CERT_PATH"' EXIT
+
+          umask 077
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+          printf '%s' "$DEVELOPER_ID_CERT_P12" | base64 --decode > "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$DEVELOPER_ID_CERT_PASSWORD" \
+            -A \
+            -t cert \
+            -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          KEYCHAINS=("$KEYCHAIN_PATH")
+          while IFS= read -r kc; do
+            kc="${kc#"${kc%%[![:space:]]*}"}"
+            kc="${kc%\"}"
+            kc="${kc#\"}"
+            [[ -n "$kc" ]] && KEYCHAINS+=("$kc")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "${KEYCHAINS[@]}"
+
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build and sign universal app
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          CODESIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.CODESIGN_IDENTITY || '-' }}
+        run: |
+          chmod +x ./build.sh
+          ./build.sh \
+            --universal \
+            --version "$VERSION" \
+            --build-number "$BUILD_NUMBER"
+
+      - name: Notarize and staple app bundle
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          APP_ZIP_PATH="$RUNNER_TEMP/AranetMonitor-app.zip"
+          trap 'rm -f "$NOTARY_KEY_PATH" "$APP_ZIP_PATH"' EXIT
+
+          umask 077
+          if [[ "$APP_STORE_CONNECT_KEY_P8" == *"-----BEGIN PRIVATE KEY-----"* ]]; then
+            printf '%s\n' "$APP_STORE_CONNECT_KEY_P8" > "$NOTARY_KEY_PATH"
+          else
+            printf '%s' "$APP_STORE_CONNECT_KEY_P8" | base64 --decode > "$NOTARY_KEY_PATH"
+          fi
+
+          ditto -c -k --keepParent build/AranetMonitor.app "$APP_ZIP_PATH"
+
+          RESULT_JSON="$(xcrun notarytool submit "$APP_ZIP_PATH" \
+            --key "$NOTARY_KEY_PATH" \
+            --key-id "$APP_STORE_CONNECT_KEY_ID" \
+            --issuer "$APP_STORE_CONNECT_ISSUER_ID" \
+            --wait \
+            --output-format json)"
+          echo "$RESULT_JSON"
+
+          STATUS="$(printf '%s' "$RESULT_JSON" | jq -r '.status')"
+          SUBMISSION_ID="$(printf '%s' "$RESULT_JSON" | jq -r '.id')"
+          if [[ "$STATUS" != "Accepted" ]]; then
+            xcrun notarytool log "$SUBMISSION_ID" \
+              --key "$NOTARY_KEY_PATH" \
+              --key-id "$APP_STORE_CONNECT_KEY_ID" \
+              --issuer "$APP_STORE_CONNECT_ISSUER_ID" || true
+            echo "::error::App notarization failed with status: $STATUS"
+            exit 1
+          fi
+
+          xcrun stapler staple build/AranetMonitor.app
+          xcrun stapler validate build/AranetMonitor.app
+          spctl --assess --type execute --verbose=4 build/AranetMonitor.app
+
+      - name: Package and sign DMG
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          CODESIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.CODESIGN_IDENTITY || '-' }}
+        run: |
+          ./build.sh --dmg-only --version "$VERSION"
+
+      - name: Notarize and staple DMG
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
+          APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$NOTARY_KEY_PATH"' EXIT
+
+          umask 077
+          if [[ "$APP_STORE_CONNECT_KEY_P8" == *"-----BEGIN PRIVATE KEY-----"* ]]; then
+            printf '%s\n' "$APP_STORE_CONNECT_KEY_P8" > "$NOTARY_KEY_PATH"
+          else
+            printf '%s' "$APP_STORE_CONNECT_KEY_P8" | base64 --decode > "$NOTARY_KEY_PATH"
+          fi
+
+          DMG_PATH="build/$DMG_NAME"
+          RESULT_JSON="$(xcrun notarytool submit "$DMG_PATH" \
+            --key "$NOTARY_KEY_PATH" \
+            --key-id "$APP_STORE_CONNECT_KEY_ID" \
+            --issuer "$APP_STORE_CONNECT_ISSUER_ID" \
+            --wait \
+            --output-format json)"
+          echo "$RESULT_JSON"
+
+          STATUS="$(printf '%s' "$RESULT_JSON" | jq -r '.status')"
+          SUBMISSION_ID="$(printf '%s' "$RESULT_JSON" | jq -r '.id')"
+          if [[ "$STATUS" != "Accepted" ]]; then
+            xcrun notarytool log "$SUBMISSION_ID" \
+              --key "$NOTARY_KEY_PATH" \
+              --key-id "$APP_STORE_CONNECT_KEY_ID" \
+              --issuer "$APP_STORE_CONNECT_ISSUER_ID" || true
+            echo "::error::DMG notarization failed with status: $STATUS"
+            exit 1
+          fi
+
+          xcrun stapler staple "$DMG_PATH"
+          xcrun stapler validate "$DMG_PATH"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
+
+      - name: Generate SHA-256 checksums
+        env:
+          DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
+        run: |
+          (cd build && shasum -a 256 "$DMG_NAME" > SHA256SUMS)
+          cat build/SHA256SUMS
+
+      - name: Cleanup signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/aranet-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/AranetMonitor-app.zip"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-dmg
+          path: |
+            build/${{ steps.meta.outputs.dmg_name }}
+            build/SHA256SUMS
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-dmg
+          path: dist
+
+      - name: Verify checksums
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          DMG_NAME: ${{ needs.build.outputs.dmg_name }}
+        run: |
+          TAG_SHA="$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.sha')"
+          TAG_TYPE="$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.type')"
+          if [[ "$TAG_TYPE" == "tag" ]]; then
+            TAG_SHA="$(gh api "repos/$REPO/git/tags/$TAG_SHA" --jq '.object.sha')"
+          fi
+          if [[ "$TAG_SHA" != "$COMMIT_SHA" ]]; then
+            echo "::error::Tag $TAG points to $TAG_SHA, expected $COMMIT_SHA."
+            exit 1
+          fi
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "dist/$DMG_NAME" \
+              "dist/SHA256SUMS" \
+              --repo "$REPO" \
+              --clobber
+          else
+            EXTRA_ARGS=()
+            if [[ "$TAG" == *-* ]]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" \
+              "dist/$DMG_NAME" \
+              "dist/SHA256SUMS" \
+              --repo "$REPO" \
+              --title "Aranet Monitor $TAG" \
+              --verify-tag \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi
