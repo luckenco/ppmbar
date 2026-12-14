@@ -34,8 +34,11 @@ public struct AranetReading: Sendable, Equatable {
         ageSeconds + max(0, Int(now.timeIntervalSince(observedAt)))
     }
 
-    public func isStale(observedAt: Date, now: Date) -> Bool {
-        intervalSeconds > 0 && totalAgeSeconds(observedAt: observedAt, now: now) > intervalSeconds + 60
+    public func isStale(observedAt: Date, now: Date, scanIntervalSeconds: Int = 0) -> Bool {
+        intervalSeconds > 0 && (
+            ageSeconds > intervalSeconds + 60
+                || totalAgeSeconds(observedAt: observedAt, now: now) > intervalSeconds + scanIntervalSeconds + 60
+        )
     }
 }
 

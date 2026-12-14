@@ -96,5 +96,13 @@ struct AranetAdvertisementTests {
 
         #expect(!reading.isStale(observedAt: observedAt, now: observedAt.addingTimeInterval(350)))
         #expect(reading.isStale(observedAt: observedAt, now: observedAt.addingTimeInterval(351)))
+        #expect(!reading.isStale(observedAt: observedAt, now: observedAt.addingTimeInterval(650), scanIntervalSeconds: 300))
+        #expect(reading.isStale(observedAt: observedAt, now: observedAt.addingTimeInterval(651), scanIntervalSeconds: 300))
+
+        let overdueOnArrival = AranetReading(
+            co2: 700, temperatureC: 21.0, pressureHPa: 1013.0, humidity: 45,
+            battery: 80, intervalSeconds: 300, ageSeconds: 361, counter: 1
+        )
+        #expect(overdueOnArrival.isStale(observedAt: observedAt, now: observedAt, scanIntervalSeconds: 300))
     }
 }
