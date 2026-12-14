@@ -9,6 +9,7 @@ struct CO2AlertEngineTests {
     @discardableResult
     private mutating func ingest(
         _ co2: Int,
+        sensorID: String = "a",
         counter: UInt8?,
         after seconds: TimeInterval,
         age: Int = 5
@@ -17,7 +18,7 @@ struct CO2AlertEngineTests {
             co2: co2, temperatureC: 21.0, pressureHPa: 1012.0, humidity: 45,
             battery: 85, intervalSeconds: 300, ageSeconds: age, counter: counter
         )
-        return engine.ingest(sensorID: "a", reading: reading, at: start.addingTimeInterval(seconds))
+        return engine.ingest(sensorID: sensorID, reading: reading, at: start.addingTimeInterval(seconds))
     }
 
     @Test
@@ -85,5 +86,40 @@ struct CO2AlertEngineTests {
         engine.highThresholdPPM = 900
         #expect(engine.phase(for: "a") == .normal)
         #expect(engine.claimNotification(for: "a", currentCO2: 950) == false)
+    }
+
+    @Test
+    mutating func rejectsRapidCounterCyclingWithinWallClockFloor() {
+        #expect(ingest(900, counter: 1, after: 0) == .pendingHigh(consecutive: 1))
+        #expect(ingest(900, counter: 2, after: 1) == .pendingHigh(consecutive: 1))
+        #expect(ingest(900, counter: 3, after: 29) == .pendingHigh(consecutive: 1))
+
+        // Distinct measurement at or after wall-clock floor advances normally.
+        #expect(ingest(900, counter: 4, after: 30) == .alerting(clearingCount: 0, notified: false))
+    }
+
+    @Test
+    mutating func enforcesNotificationCooldownAndPrunesEvictedSensors() {
+        ingest(900, counter: 1, after: 0)
+        ingest(900, counter: 2, after: 30)
+        #expect(engine.claimNotification(for: "a", currentCO2: 900, at: start.addingTimeInterval(30)) == true)
+
+        // Rapid clear + re-alert within cooldown window cannot re-notify.
+        ingest(500, counter: 3, after: 60)
+        ingest(500, counter: 4, after: 90)
+        ingest(950, counter: 5, after: 120)
+        ingest(950, counter: 6, after: 150)
+        #expect(engine.phase(for: "a").isAlerting)
+        #expect(engine.claimNotification(for: "a", currentCO2: 950, at: start.addingTimeInterval(150)) == false)
+
+        // Once cooldown elapses, notification is allowed again.
+        #expect(engine.claimNotification(for: "a", currentCO2: 950, at: start.addingTimeInterval(630)) == true)
+
+        // Pruning drops evicted sensor states while keeping retained ones.
+        ingest(900, sensorID: "b", counter: 1, after: 640)
+        #expect(engine.trackedSensorCount == 2)
+        engine.prune(retaining: ["a"])
+        #expect(engine.trackedSensorCount == 1)
+        #expect(engine.phase(for: "b") == .normal)
     }
 }

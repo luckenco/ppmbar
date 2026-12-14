@@ -21,6 +21,8 @@ public struct CO2AlertEngine: Sendable {
         var phase: CO2AlertPhase = .normal
         var lastCounter: UInt8?
         var lastMeasuredAt: Date?
+        var lastIngestedAt: Date?
+        var lastNotifiedAt: Date?
     }
 
     public var highThresholdPPM: Int {
@@ -28,35 +30,52 @@ public struct CO2AlertEngine: Sendable {
             if highThresholdPPM != oldValue {
                 for id in states.keys {
                     states[id]?.phase = .normal
+                    states[id]?.lastNotifiedAt = nil
                 }
             }
         }
     }
     public let hysteresisPPM: Int
     public let requiredReadings: Int
+    public let minTransitionInterval: TimeInterval
+    public let notificationCooldownSeconds: TimeInterval
 
     private var states: [String: SensorState] = [:]
 
-    public init(highThresholdPPM: Int = 800, hysteresisPPM: Int = 50, requiredReadings: Int = 2) {
+    public init(
+        highThresholdPPM: Int = 800,
+        hysteresisPPM: Int = 50,
+        requiredReadings: Int = 2,
+        minTransitionInterval: TimeInterval = 30.0,
+        notificationCooldownSeconds: TimeInterval = 600.0
+    ) {
         self.highThresholdPPM = highThresholdPPM
         self.hysteresisPPM = hysteresisPPM
         self.requiredReadings = requiredReadings
+        self.minTransitionInterval = minTransitionInterval
+        self.notificationCooldownSeconds = notificationCooldownSeconds
     }
 
     public var clearThresholdPPM: Int {
         highThresholdPPM - hysteresisPPM
     }
 
+    public var trackedSensorCount: Int {
+        states.count
+    }
+
     @discardableResult
     public mutating func ingest(sensorID: String, reading: AranetReading, at now: Date) -> CO2AlertPhase {
         var state = states[sensorID] ?? SensorState()
         let measuredAt = now.addingTimeInterval(-TimeInterval(reading.ageSeconds))
-        guard let co2 = reading.co2, isDistinctMeasurement(reading, measuredAt: measuredAt, previous: state) else {
+        guard let co2 = reading.co2,
+              isDistinctMeasurement(reading, measuredAt: measuredAt, receivedAt: now, previous: state) else {
             return state.phase
         }
 
         state.lastCounter = reading.counter
         state.lastMeasuredAt = measuredAt
+        state.lastIngestedAt = now
         state.phase = nextPhase(from: state.phase, co2: co2)
         states[sensorID] = state
         return state.phase
@@ -66,13 +85,34 @@ public struct CO2AlertEngine: Sendable {
         states[sensorID]?.phase ?? .normal
     }
 
-    public mutating func claimNotification(for sensorID: String, currentCO2: Int) -> Bool {
+    public mutating func claimNotification(
+        for sensorID: String,
+        currentCO2: Int,
+        at now: Date? = nil
+    ) -> Bool {
         guard currentCO2 >= highThresholdPPM,
-              case .alerting(let clearingCount, notified: false) = states[sensorID]?.phase else {
+              var state = states[sensorID],
+              case .alerting(let clearingCount, notified: false) = state.phase else {
             return false
         }
-        states[sensorID]?.phase = .alerting(clearingCount: clearingCount, notified: true)
+
+        let effectiveNow = now ?? state.lastIngestedAt
+        if let effectiveNow,
+           let lastNotifiedAt = state.lastNotifiedAt,
+           effectiveNow.timeIntervalSince(lastNotifiedAt) < notificationCooldownSeconds {
+            return false
+        }
+
+        state.phase = .alerting(clearingCount: clearingCount, notified: true)
+        state.lastNotifiedAt = effectiveNow
+        states[sensorID] = state
         return true
+    }
+
+    public mutating func prune(retaining validIDs: Set<String>) {
+        for id in states.keys where !validIDs.contains(id) {
+            states.removeValue(forKey: id)
+        }
     }
 
     private func nextPhase(from phase: CO2AlertPhase, co2: Int) -> CO2AlertPhase {
@@ -97,9 +137,19 @@ public struct CO2AlertEngine: Sendable {
             : .pendingHigh(consecutive: next)
     }
 
-    private func isDistinctMeasurement(_ reading: AranetReading, measuredAt: Date, previous: SensorState) -> Bool {
+    private func isDistinctMeasurement(
+        _ reading: AranetReading,
+        measuredAt: Date,
+        receivedAt now: Date,
+        previous: SensorState
+    ) -> Bool {
         guard let lastMeasuredAt = previous.lastMeasuredAt else {
             return true
+        }
+
+        if let lastIngestedAt = previous.lastIngestedAt,
+           now.timeIntervalSince(lastIngestedAt) < minTransitionInterval {
+            return false
         }
 
         let minStep = TimeInterval(max(reading.intervalSeconds, 60)) * 0.5
