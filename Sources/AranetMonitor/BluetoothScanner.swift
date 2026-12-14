@@ -9,6 +9,7 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
 
     private var central: CBCentralManager!
     private var cycleTimer: Timer?
+    private var hasDiscoveredSensor = false
 
     var scanIntervalSeconds: Int = 300 {
         didSet {
@@ -62,9 +63,11 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
             )
         }
 
-        cycleTimer = Timer.scheduledTimer(withTimeInterval: scanWindowSeconds, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                self?.enterIdleWindow()
+        if hasDiscoveredSensor {
+            cycleTimer = Timer.scheduledTimer(withTimeInterval: scanWindowSeconds, repeats: false) { [weak self] _ in
+                Task { @MainActor in
+                    self?.enterIdleWindow()
+                }
             }
         }
     }
@@ -121,6 +124,10 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
         let rssiValue = RSSI.intValue
 
         MainActor.assumeIsolated {
+            if !hasDiscoveredSensor {
+                hasDiscoveredSensor = true
+                startScanWindow()
+            }
             onAdvertisement?(id, localName, rssiValue, reading)
         }
     }

@@ -29,48 +29,53 @@ extension AppDelegate {
         }
 
         appendSensorListSection(at: now)
-        appendDetailsSubmenu(at: now)
+        appendSensorSubmenu(at: now)
         menu.addItem(.separator())
         appendPreferencesSection()
         menu.addItem(.separator())
         addAction("Quit Aranet Monitor", action: #selector(quitApp), key: "q")
     }
 
-    private func appendDetailsSubmenu(at now: Date) {
-        guard let active = selector.activeSensor, let reading = active.reading else { return }
+    private func appendSensorSubmenu(at now: Date) {
+        guard let active = selector.activeSensor else { return }
 
-        let detailsItem = NSMenuItem(title: "Details", action: nil, keyEquivalent: "")
+        let sensorItem = NSMenuItem(title: "Sensor", action: nil, keyEquivalent: "")
         let sub = NSMenu()
 
         let name = settings.displayName(for: active.id, fallback: active.advertisedName)
         let mode = settings.pinnedSensorID == active.id ? "Pinned" : "Nearest"
         addLabel("\(name) (\(mode))", to: sub)
 
-        switch alertEngine.phase(for: active.id) {
-        case .alerting:
-            addLabel("Open a window - CO2 >= \(settings.highThresholdPPM) ppm", to: sub)
-        case .pendingHigh(let count):
-            let req = alertEngine.requiredReadings
-            addLabel("CO2 >= \(settings.highThresholdPPM) ppm (confirming \(count)/\(req)...)", to: sub)
-        case .normal:
-            break
+        if let reading = active.reading {
+            switch alertEngine.phase(for: active.id) {
+            case .alerting:
+                addLabel("Open a window - CO2 >= \(settings.highThresholdPPM) ppm", to: sub)
+            case .pendingHigh(let count):
+                let req = alertEngine.requiredReadings
+                addLabel("CO2 >= \(settings.highThresholdPPM) ppm (confirming \(count)/\(req)...)", to: sub)
+            case .normal:
+                break
+            }
+
+            if let co2 = reading.co2 {
+                addLabel("CO2: \(co2) ppm", to: sub)
+            }
+            if let tempC = reading.temperatureC {
+                let humStr = reading.humidity.map { "  Humidity: \($0)%" } ?? ""
+                addLabel(String(format: "Temp: %.1f °C%@", tempC, humStr), to: sub)
+            }
+            let pressStr = reading.pressureHPa.map { String(format: "%.1f hPa", $0) } ?? "--"
+            addLabel("Pressure: \(pressStr)  Battery: \(reading.battery)%", to: sub)
+
+            let totalAge = reading.ageSeconds + max(0, Int(now.timeIntervalSince(active.lastSeen)))
+            addLabel("Measured \(formatAge(totalAge)) ago  Signal: \(active.lastRSSI) dBm", to: sub)
         }
 
-        if let co2 = reading.co2 {
-            addLabel("CO2: \(co2) ppm", to: sub)
-        }
-        if let tempC = reading.temperatureC {
-            let humStr = reading.humidity.map { "  Humidity: \($0)%" } ?? ""
-            addLabel(String(format: "Temp: %.1f °C%@", tempC, humStr), to: sub)
-        }
-        let pressStr = reading.pressureHPa.map { String(format: "%.1f hPa", $0) } ?? "--"
-        addLabel("Pressure: \(pressStr)  Battery: \(reading.battery)%", to: sub)
+        sub.addItem(.separator())
+        addAction("Rename...", action: #selector(renameActiveSensor), to: sub)
 
-        let totalAge = reading.ageSeconds + max(0, Int(now.timeIntervalSince(active.lastSeen)))
-        addLabel("Measured \(formatAge(totalAge)) ago  Signal: \(active.lastRSSI) dBm", to: sub)
-
-        detailsItem.submenu = sub
-        menu.addItem(detailsItem)
+        sensorItem.submenu = sub
+        menu.addItem(sensorItem)
     }
 
     private func appendSensorListSection(at now: Date) {
@@ -89,10 +94,6 @@ extension AppDelegate {
                 checked: settings.pinnedSensorID == sensor.id
             )
             item.representedObject = sensor.id
-        }
-
-        if selector.activeSensor != nil {
-            addAction("Rename Current Sensor...", action: #selector(renameActiveSensor))
         }
     }
 
@@ -150,11 +151,17 @@ extension AppDelegate {
     }
 
     @discardableResult
-    private func addAction(_ title: String, action: Selector, key: String = "", checked: Bool = false) -> NSMenuItem {
+    private func addAction(
+        _ title: String,
+        action: Selector,
+        key: String = "",
+        checked: Bool = false,
+        to targetMenu: NSMenu? = nil
+    ) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
         item.state = checked ? .on : .off
-        menu.addItem(item)
+        (targetMenu ?? menu).addItem(item)
         return item
     }
 
