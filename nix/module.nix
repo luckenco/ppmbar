@@ -10,10 +10,10 @@
 }:
 
 let
-  cfg = config.services.aranet-monitor;
+  cfg = config.services.ppmbar;
   serviceConfig = {
     ProgramArguments = [
-      "${cfg.package}/Applications/AranetMonitor.app/Contents/MacOS/AranetMonitor"
+      "${cfg.package}/Applications/ppmbar.app/Contents/MacOS/ppmbar"
     ];
     RunAtLoad = true;
     KeepAlive = cfg.launchd.keepAlive;
@@ -21,21 +21,21 @@ let
   };
 in
 {
-  options.services.aranet-monitor = {
-    enable = lib.mkEnableOption "Aranet Monitor macOS menu bar app";
+  options.services.ppmbar = {
+    enable = lib.mkEnableOption "ppmbar macOS menu bar app";
 
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = lib.literalExpression "inputs.aranet-monitor.packages.\${pkgs.stdenv.hostPlatform.system}.default";
-      description = "The Aranet Monitor package to install.";
+      defaultText = lib.literalExpression "inputs.ppmbar.packages.\${pkgs.stdenv.hostPlatform.system}.default";
+      description = "The ppmbar package to install.";
     };
 
     launchd = {
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Start Aranet Monitor automatically at login via launchd.";
+        description = "Start ppmbar automatically at login via launchd.";
       };
 
       keepAlive = lib.mkOption {
@@ -54,13 +54,13 @@ in
         assertions = [
           {
             assertion = pkgs.stdenv.hostPlatform.isDarwin;
-            message = "services.aranet-monitor is only supported on Darwin (macOS).";
+            message = "services.ppmbar is only supported on Darwin (macOS).";
           }
         ];
 
         home.packages = [ cfg.package ];
 
-        launchd.agents.aranet-monitor = {
+        launchd.agents.ppmbar = {
           inherit (cfg.launchd) enable;
           config = serviceConfig;
         };
@@ -69,7 +69,7 @@ in
       {
         environment.systemPackages = [ cfg.package ];
 
-        launchd.user.agents.aranet-monitor = lib.mkIf cfg.launchd.enable {
+        launchd.user.agents.ppmbar = lib.mkIf cfg.launchd.enable {
           inherit serviceConfig;
         };
       }

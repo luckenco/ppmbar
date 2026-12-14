@@ -289,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try SMAppService.mainApp.register()
             }
         } catch {
-            fputs("[AranetMonitor] Launch at login update failed: \(error)\n", stderr)
+            fputs("[ppmbar] Launch at login update failed: \(error)\n", stderr)
         }
     }
 

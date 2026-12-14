@@ -2,15 +2,15 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="AranetMonitor"
-DISPLAY_NAME="Aranet Monitor"
+APP_NAME="ppmbar"
+DISPLAY_NAME="ppmbar"
 BUILD_DIR="$ROOT_DIR/build"
 BUNDLE_DIR="$BUILD_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$BUNDLE_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
 UNIVERSAL="${UNIVERSAL:-0}"
 CREATE_DMG="${CREATE_DMG:-0}"
@@ -46,14 +46,14 @@ Usage: ./build.sh [--universal] [--dmg | --dmg-only] [--version X.Y.Z] [--build-
 
 Options:
   --universal         Build arm64 + x86_64 universal binary
-  --dmg               Also package build/AranetMonitor-<version>.dmg
-  --dmg-only          Package existing build/AranetMonitor.app into DMG (preserves stapled ticket)
-  --version X.Y.Z     CFBundleShortVersionString (default: 0.1.0)
+  --dmg               Also package build/ppmbar-<version>.dmg
+  --dmg-only          Package existing build/ppmbar.app into DMG (preserves stapled ticket)
+  --version X.Y.Z     CFBundleShortVersionString (default: 0.2.0)
   --build-number N    CFBundleVersion (default: 1)
 
 Environment variables:
   CODESIGN_IDENTITY   Signing identity (default: "-" for ad-hoc signing)
-  VERSION             CFBundleShortVersionString (default: 0.1.0)
+  VERSION             CFBundleShortVersionString (default: 0.2.0)
   BUILD_NUMBER        CFBundleVersion (default: 1)
   UNIVERSAL           Set to 1 for arm64 + x86_64 universal build
   CREATE_DMG          Set to 1 to also package a .dmg in build/
@@ -107,7 +107,7 @@ fi
 
 if [[ "$CREATE_DMG" == "1" ]]; then
     DMG_PATH="$BUILD_DIR/${APP_NAME}-${VERSION}.dmg"
-    STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aranet-monitor-dmg.XXXXXX")"
+    STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ppmbar-dmg.XXXXXX")"
     trap 'rm -rf "$STAGE_DIR"' EXIT
 
     ditto "$BUNDLE_DIR" "$STAGE_DIR/${APP_NAME}.app"

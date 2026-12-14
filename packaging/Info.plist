@@ -5,15 +5,15 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>AranetMonitor</string>
+    <string>ppmbar</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.luckenbach.aranet-monitor</string>
+    <string>com.luckenbach.ppmbar</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Aranet Monitor</string>
+    <string>ppmbar</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -25,6 +25,6 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>Aranet Monitor listens for Bluetooth advertisements from nearby Aranet4 sensors to display CO2 levels in the menu bar.</string>
+    <string>ppmbar listens for Bluetooth advertisements from nearby Aranet4 sensors to display CO2 levels in the menu bar.</string>
 </dict>
 </plist>

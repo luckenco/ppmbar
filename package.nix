@@ -3,12 +3,12 @@
   swift,
   swiftpm,
   rcodesign,
-  version ? "0.1.0",
+  version ? "0.2.0",
   buildNumber ? "1",
 }:
 
 swift.stdenv.mkDerivation (finalAttrs: {
-  pname = "aranet-monitor";
+  pname = "ppmbar";
   inherit version;
 
   src = lib.fileset.toSource {
@@ -32,10 +32,10 @@ swift.stdenv.mkDerivation (finalAttrs: {
   installPhase = ''
     runHook preInstall
 
-    appDir="$out/Applications/AranetMonitor.app"
+    appDir="$out/Applications/ppmbar.app"
     mkdir -p "$out/bin"
 
-    install -Dm755 "$(swiftpmBinPath)/AranetMonitor" "$appDir/Contents/MacOS/AranetMonitor"
+    install -Dm755 "$(swiftpmBinPath)/ppmbar" "$appDir/Contents/MacOS/ppmbar"
 
     substitute packaging/Info.plist "$appDir/Contents/Info.plist" \
       --replace-fail "@VERSION@" "${finalAttrs.version}" \
@@ -44,10 +44,10 @@ swift.stdenv.mkDerivation (finalAttrs: {
     install -Dm644 packaging/AppIcon.icns "$appDir/Contents/Resources/AppIcon.icns"
 
     # Launch via LaunchServices so TCC attributes Bluetooth/notification permissions
-    # to AranetMonitor.app rather than the calling terminal, and the app survives SIGHUP.
-    # For launchd agents, invoke $out/Applications/AranetMonitor.app/Contents/MacOS/AranetMonitor directly.
-    printf '#!/bin/sh\nexec /usr/bin/open -a %q "$@"\n' "$appDir" > "$out/bin/aranet-monitor"
-    chmod 0755 "$out/bin/aranet-monitor"
+    # to ppmbar.app rather than the calling terminal, and the app survives SIGHUP.
+    # For launchd agents, invoke $out/Applications/ppmbar.app/Contents/MacOS/ppmbar directly.
+    printf '#!/bin/sh\nexec /usr/bin/open -a %q "$@"\n' "$appDir" > "$out/bin/ppmbar"
+    chmod 0755 "$out/bin/ppmbar"
 
     runHook postInstall
   '';
@@ -55,13 +55,14 @@ swift.stdenv.mkDerivation (finalAttrs: {
   # Sign the complete .app bundle with Hardened Runtime after fixup/strip so
   # Contents/_CodeSignature/CodeResources seals Info.plist and passes `codesign --verify --strict`.
   postFixup = ''
-    rcodesign sign --code-signature-flags runtime "$out/Applications/AranetMonitor.app"
+    rcodesign sign --code-signature-flags runtime "$out/Applications/ppmbar.app"
   '';
 
   meta = {
-    description = "macOS menu bar monitor for Aranet4 CO2 sensors";
-    homepage = "https://github.com/luckenco/aranet-monitor";
-    mainProgram = "aranet-monitor";
+    description = "Minimal macOS menu bar CO2 monitor for Aranet4 sensors";
+    homepage = "https://github.com/luckenco/ppmbar";
+    license = lib.licenses.mit;
+    mainProgram = "ppmbar";
     platforms = lib.platforms.darwin;
   };
 })

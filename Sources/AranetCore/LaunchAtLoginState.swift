@@ -84,9 +84,9 @@ public enum LaunchAtLoginDetector {
 
         return candidates.contains { arg in
             let trimmed = arg.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.hasSuffix("/AranetMonitor")
-                || trimmed.hasSuffix("/AranetMonitor.app")
-                || trimmed.contains("/AranetMonitor.app/")
+            return trimmed.hasSuffix("/ppmbar")
+                || trimmed.hasSuffix("/ppmbar.app")
+                || trimmed.contains("/ppmbar.app/")
         }
     }
 }

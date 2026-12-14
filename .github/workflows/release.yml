@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Dry-run version without leading v (e.g. 0.1.0)"
+        description: "Dry-run version without leading v (e.g. 0.2.0)"
         required: true
-        default: "0.1.0"
+        default: "0.2.0"
 
 permissions: {}
 
@@ -50,7 +50,7 @@ jobs:
           fi
 
           printf 'version=%s\n' "$RAW_VERSION" >> "$GITHUB_OUTPUT"
-          printf 'dmg_name=AranetMonitor-%s.dmg\n' "$RAW_VERSION" >> "$GITHUB_OUTPUT"
+          printf 'dmg_name=ppmbar-%s.dmg\n' "$RAW_VERSION" >> "$GITHUB_OUTPUT"
 
       # Compile before importing signing keys or exposing notarization secrets to build steps.
       - name: Build app bundle
@@ -89,7 +89,7 @@ jobs:
             fi
           done
 
-          KEYCHAIN_PATH="$RUNNER_TEMP/aranet-signing.keychain-db"
+          KEYCHAIN_PATH="$RUNNER_TEMP/ppmbar-signing.keychain-db"
           CERT_PATH="$RUNNER_TEMP/developer-id.p12"
           trap 'rm -f "$CERT_PATH"' EXIT
 
@@ -132,11 +132,11 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" build/AranetMonitor.app
-          codesign --verify --strict --verbose=2 build/AranetMonitor.app
+          codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" build/ppmbar.app
+          codesign --verify --strict --verbose=2 build/ppmbar.app
 
           NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
-          APP_ZIP_PATH="$RUNNER_TEMP/AranetMonitor-app.zip"
+          APP_ZIP_PATH="$RUNNER_TEMP/ppmbar-app.zip"
           trap 'rm -f "$NOTARY_KEY_PATH" "$APP_ZIP_PATH"' EXIT
 
           umask 077
@@ -168,11 +168,11 @@ jobs:
           }
 
           # Notarize and staple the .app first so dragging it out of the DMG works offline.
-          ditto -c -k --keepParent build/AranetMonitor.app "$APP_ZIP_PATH"
+          ditto -c -k --keepParent build/ppmbar.app "$APP_ZIP_PATH"
           notarize "$APP_ZIP_PATH"
-          xcrun stapler staple build/AranetMonitor.app
-          xcrun stapler validate build/AranetMonitor.app
-          spctl --assess --type execute --verbose=4 build/AranetMonitor.app
+          xcrun stapler staple build/ppmbar.app
+          xcrun stapler validate build/ppmbar.app
+          spctl --assess --type execute --verbose=4 build/ppmbar.app
 
           # Package and sign the DMG around the stapled .app, then notarize and staple the DMG.
           ./build.sh --dmg-only
@@ -191,7 +191,7 @@ jobs:
 
       - name: Cleanup signing keychain
         if: always()
-        run: security delete-keychain "$RUNNER_TEMP/aranet-signing.keychain-db" 2>/dev/null || true
+        run: security delete-keychain "$RUNNER_TEMP/ppmbar-signing.keychain-db" 2>/dev/null || true
 
       - name: Upload release artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -237,7 +237,7 @@ jobs:
               "dist/$DMG_NAME" \
               "dist/SHA256SUMS" \
               --repo "$REPO" \
-              --title "Aranet Monitor $TAG" \
+              --title "ppmbar $TAG" \
               --verify-tag \
               --generate-notes \
               "${EXTRA_ARGS[@]}"

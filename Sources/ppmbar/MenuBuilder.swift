@@ -36,7 +36,7 @@ extension AppDelegate {
         menu.addItem(.separator())
         appendPreferencesSection()
         menu.addItem(.separator())
-        addAction("Quit Aranet Monitor", action: #selector(quitApp), key: "q")
+        addAction("Quit ppmbar", action: #selector(quitApp), key: "q")
     }
 
     private func appendSensorSubmenu(at now: Date) {

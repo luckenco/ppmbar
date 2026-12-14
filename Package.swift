@@ -2,20 +2,20 @@
 import PackageDescription
 
 let package = Package(
-    name: "AranetMonitor",
+    name: "ppmbar",
     platforms: [
         .macOS(.v13)
     ],
     products: [
         .library(name: "AranetCore", targets: ["AranetCore"]),
-        .executable(name: "AranetMonitor", targets: ["AranetMonitor"])
+        .executable(name: "ppmbar", targets: ["ppmbar"])
     ],
     targets: [
         .target(
             name: "AranetCore"
         ),
         .executableTarget(
-            name: "AranetMonitor",
+            name: "ppmbar",
             dependencies: ["AranetCore"]
         ),
         .testTarget(

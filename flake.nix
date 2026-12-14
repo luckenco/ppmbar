@@ -1,5 +1,5 @@
 {
-  description = "macOS menu bar monitor for Aranet4 CO2 sensors";
+  description = "Minimal macOS menu bar CO2 monitor for Aranet4 sensors";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -25,32 +25,32 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          aranet-monitor = mkPackage pkgs;
+          ppmbar = mkPackage pkgs;
         in
         {
-          inherit aranet-monitor;
-          default = aranet-monitor;
+          inherit ppmbar;
+          default = ppmbar;
         }
       );
 
       overlays.default = final: _prev: {
-        aranet-monitor = mkPackage final;
+        ppmbar = mkPackage final;
       };
 
       darwinModules = {
-        aranet-monitor = darwinModule;
+        ppmbar = darwinModule;
         default = darwinModule;
       };
 
       homeManagerModules = {
-        aranet-monitor = homeManagerModule;
+        ppmbar = homeManagerModule;
         default = homeManagerModule;
       };
 
       apps = forAllSystems (system: {
         default = {
           type = "app";
-          program = "${self.packages.${system}.default}/bin/aranet-monitor";
+          program = "${self.packages.${system}.default}/bin/ppmbar";
         };
       });
 

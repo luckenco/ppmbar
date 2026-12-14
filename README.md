@@ -1,8 +1,8 @@
-<img src="assets/icon.png" width="128" alt="Aranet Monitor">
+<img src="assets/icon.png" width="128" alt="ppmbar">
 
-# Aranet Monitor
+# ppmbar
 
-A minimal macOS menu bar monitor for Aranet4 CO₂ sensors.
+A minimal macOS menu bar CO₂ monitor for Aranet4 sensors.
 
 - Uses the nearest sensor automatically
 - Warns when CO₂ exceeds your threshold
@@ -12,24 +12,24 @@ A minimal macOS menu bar monitor for Aranet4 CO₂ sensors.
 
 ### DMG
 
-1. Download the latest `AranetMonitor-*.dmg` from [GitHub Releases](https://github.com/luckenco/aranet-monitor/releases/latest).
-2. Open the DMG and drag `AranetMonitor.app` to `Applications`.
-3. Open **Aranet Monitor** and grant Bluetooth permission when prompted.
+1. Download the latest `ppmbar-*.dmg` from [GitHub Releases](https://github.com/luckenco/ppmbar/releases/latest).
+2. Open the DMG and drag `ppmbar.app` to `Applications`.
+3. Open **ppmbar** and grant Bluetooth permission when prompted.
 
 ### Nix
 
 Try it directly without installing:
 
 ```sh
-nix run github:luckenco/aranet-monitor
+nix run github:luckenco/ppmbar
 ```
 
 Or install it via `nix-darwin` / Home Manager (see [nix-config](https://github.com/luckenco/nix-config) for a full macOS flake setup):
 
 ```nix
 # flake.nix
-inputs.aranet-monitor = {
-  url = "github:luckenco/aranet-monitor";
+inputs.ppmbar = {
+  url = "github:luckenco/ppmbar";
   inputs.nixpkgs.follows = "nixpkgs";
 };
 ```
@@ -37,10 +37,14 @@ inputs.aranet-monitor = {
 Import the module and enable the service:
 
 ```nix
-# nix-darwin (or use inputs.aranet-monitor.homeManagerModules.default for Home Manager)
-imports = [ inputs.aranet-monitor.darwinModules.default ];
+# nix-darwin (or use inputs.ppmbar.homeManagerModules.default for Home Manager)
+imports = [ inputs.ppmbar.darwinModules.default ];
 
-services.aranet-monitor.enable = true;
+services.ppmbar.enable = true;
 ```
 
-This installs `AranetMonitor.app` and starts it at login via `launchd` (set `services.aranet-monitor.launchd.enable = false;` to opt out of auto-start).
+This installs `ppmbar.app` and starts it at login via `launchd` (set `services.ppmbar.launchd.enable = false;` to opt out of auto-start).
+
+## Disclaimer
+
+Independent open-source project. Not affiliated with, endorsed by, or sponsored by Aranet or SAF Tehnika JSC. Aranet and Aranet4 are trademarks of SAF Tehnika JSC.
