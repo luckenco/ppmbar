@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let reading = active.reading,
               let co2 = reading.co2,
               selector.isReachable(active, at: now),
-              !reading.isStale(observedAt: active.lastSeen, now: now),
+              !reading.isStale(observedAt: active.lastSeen, now: now, scanIntervalSeconds: settings.scanIntervalSeconds),
               alertEngine.claimNotification(for: active.id, currentCO2: co2, at: now) else {
             return
         }
@@ -144,7 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let co2 = reading.co2 else {
                 return .awaitingCO2(name: name)
             }
-            let stale = !selector.isReachable(active, at: now) || reading.isStale(observedAt: active.lastSeen, now: now)
+            let stale = !selector.isReachable(active, at: now)
+                || reading.isStale(observedAt: active.lastSeen, now: now, scanIntervalSeconds: settings.scanIntervalSeconds)
             return .reading(
                 name: name,
                 co2: co2,
