@@ -1,8 +1,8 @@
 import Foundation
-import XCTest
+import Testing
 @testable import AranetCore
 
-final class AranetAdvertisementTests: XCTestCase {
+struct AranetAdvertisementTests {
     // Captured Aranet4 manufacturer data (company ID 0x0702 + 22-byte payload):
     // CO2=700, Temp=20.80C, Pressure=1000.0hPa, Humidity=37%, Battery=80%, Interval=300s, Age=156s, Counter=0xF3.
     private let validBytes: [UInt8] = [
@@ -13,54 +13,59 @@ final class AranetAdvertisementTests: XCTestCase {
         0xf3
     ]
 
-    func testDecodesWorkedExampleWithAndWithoutLocalName() {
+    @Test
+    func decodesWorkedExampleWithAndWithoutLocalName() {
         let data = Data(validBytes)
         guard case .reading(let reading) = AranetAdvertisementParser.parse(
             manufacturerData: data, localName: "Aranet4 12345"
         ) else {
-            return XCTFail("Expected reading")
+            Issue.record("Expected reading")
+            return
         }
 
-        XCTAssertEqual(reading.co2, 700)
-        XCTAssertEqual(reading.temperatureC ?? 0, 20.80, accuracy: 0.01)
-        XCTAssertEqual(reading.pressureHPa ?? 0, 1000.0, accuracy: 0.05)
-        XCTAssertEqual(reading.humidity, 37)
-        XCTAssertEqual(reading.battery, 80)
-        XCTAssertEqual(reading.intervalSeconds, 300)
-        XCTAssertEqual(reading.ageSeconds, 156)
-        XCTAssertEqual(reading.counter, 0xf3)
-        XCTAssertFalse(reading.isStale)
+        #expect(reading.co2 == 700)
+        #expect(abs((reading.temperatureC ?? 0) - 20.80) <= 0.01)
+        #expect(abs((reading.pressureHPa ?? 0) - 1000.0) <= 0.05)
+        #expect(reading.humidity == 37)
+        #expect(reading.battery == 80)
+        #expect(reading.intervalSeconds == 300)
+        #expect(reading.ageSeconds == 156)
+        #expect(reading.counter == 0xf3)
+        #expect(!reading.isStale)
 
         // Same packet still decodes by length when macOS omits localName.
-        XCTAssertEqual(AranetAdvertisementParser.parse(manufacturerData: data, localName: nil), .reading(reading))
+        #expect(AranetAdvertisementParser.parse(manufacturerData: data, localName: nil) == .reading(reading))
     }
 
-    func testReportsSmartHomeDisabledWhenBit5Unset() {
+    @Test
+    func reportsSmartHomeDisabledWhenBit5Unset() {
         let data = Data([0x02, 0x07, 0x01, 0x07, 0x00, 0x02, 0x00, 0x12, 0x0f])
-        XCTAssertEqual(
-            AranetAdvertisementParser.parse(manufacturerData: data, localName: "Aranet4 99999"),
-            .smartHomeDisabled
+        #expect(
+            AranetAdvertisementParser.parse(manufacturerData: data, localName: "Aranet4 99999")
+                == .smartHomeDisabled
         )
     }
 
-    func testIgnoresOtherVendorsAndNonAranet4Devices() {
+    @Test
+    func ignoresOtherVendorsAndNonAranet4Devices() {
         // Otherwise valid 24-byte packet with wrong company ID (0x004c = Apple).
         var wrongVendor = validBytes
         wrongVendor[0] = 0x4c
         wrongVendor[1] = 0x00
-        XCTAssertEqual(
-            AranetAdvertisementParser.parse(manufacturerData: Data(wrongVendor), localName: "Aranet4 12345"),
-            .ignored
+        #expect(
+            AranetAdvertisementParser.parse(manufacturerData: Data(wrongVendor), localName: "Aranet4 12345")
+                == .ignored
         )
 
         // Otherwise valid 24-byte packet advertised by an Aranet2 sensor.
-        XCTAssertEqual(
-            AranetAdvertisementParser.parse(manufacturerData: Data(validBytes), localName: "Aranet2 11111"),
-            .ignored
+        #expect(
+            AranetAdvertisementParser.parse(manufacturerData: Data(validBytes), localName: "Aranet2 11111")
+                == .ignored
         )
     }
 
-    func testHandlesInvalidSentinelValuesDuringCalibration() {
+    @Test
+    func handlesInvalidSentinelValuesDuringCalibration() {
         let data = Data([
             0x02, 0x07,
             0x21, 0x07, 0x00, 0x02, 0x00, 0x12, 0x0f, 0x01,
@@ -74,12 +79,13 @@ final class AranetAdvertisementTests: XCTestCase {
         guard case .reading(let reading) = AranetAdvertisementParser.parse(
             manufacturerData: data, localName: "Aranet4 12345"
         ) else {
-            return XCTFail("Expected reading")
+            Issue.record("Expected reading")
+            return
         }
 
-        XCTAssertNil(reading.co2)
-        XCTAssertNil(reading.temperatureC)
-        XCTAssertNil(reading.pressureHPa)
-        XCTAssertNil(reading.humidity)
+        #expect(reading.co2 == nil)
+        #expect(reading.temperatureC == nil)
+        #expect(reading.pressureHPa == nil)
+        #expect(reading.humidity == nil)
     }
 }
