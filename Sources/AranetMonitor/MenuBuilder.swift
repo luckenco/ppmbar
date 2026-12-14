@@ -116,11 +116,18 @@ extension AppDelegate {
         addAction("Mute Alerts", action: #selector(toggleMute), checked: settings.alertsMuted)
 
         if Bundle.main.bundleURL.pathExtension == "app" {
-            addAction(
-                "Launch at Login",
-                action: #selector(toggleLaunchAtLogin),
-                checked: SMAppService.mainApp.status == .enabled
-            )
+            switch LaunchAtLoginDetector.resolve(bundleURL: Bundle.main.bundleURL) {
+            case .managedByLaunchd:
+                addLabel("Launch at Login (launchd)", checked: true)
+            case .nixManagedUnconfigured:
+                addLabel("Launch at Login (configure via Nix)")
+            case .smAppService:
+                addAction(
+                    "Launch at Login",
+                    action: #selector(toggleLaunchAtLogin),
+                    checked: SMAppService.mainApp.status == .enabled
+                )
+            }
         }
     }
 
@@ -144,8 +151,9 @@ extension AppDelegate {
         menu.addItem(parent)
     }
 
-    private func addLabel(_ title: String, to targetMenu: NSMenu? = nil) {
+    private func addLabel(_ title: String, checked: Bool = false, to targetMenu: NSMenu? = nil) {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.state = checked ? .on : .off
         item.isEnabled = false
         (targetMenu ?? menu).addItem(item)
     }
