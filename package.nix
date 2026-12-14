@@ -52,10 +52,10 @@ swift.stdenv.mkDerivation (finalAttrs: {
     runHook postInstall
   '';
 
-  # Sign the complete .app bundle after fixup/strip so Contents/_CodeSignature/CodeResources
-  # seals Info.plist and passes `codesign --verify --strict`.
+  # Sign the complete .app bundle with Hardened Runtime after fixup/strip so
+  # Contents/_CodeSignature/CodeResources seals Info.plist and passes `codesign --verify --strict`.
   postFixup = ''
-    rcodesign sign "$out/Applications/AranetMonitor.app"
+    rcodesign sign --code-signature-flags runtime "$out/Applications/AranetMonitor.app"
   '';
 
   meta = {

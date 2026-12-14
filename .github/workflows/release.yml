@@ -21,7 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       dmg_name: ${{ steps.meta.outputs.dmg_name }}
-      signed: ${{ steps.signing.outputs.signed }}
+      signed: ${{ steps.signing.outputs.signed == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -36,9 +36,9 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           REF_NAME: ${{ github.ref_name }}
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          IS_TAG_PUSH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
         run: |
-          if [[ "$IS_TAG" == "true" ]]; then
+          if [[ "$IS_TAG_PUSH" == "true" ]]; then
             RAW_VERSION="${REF_NAME#v}"
           else
             RAW_VERSION="${INPUT_VERSION#v}"
@@ -52,10 +52,23 @@ jobs:
           printf 'version=%s\n' "$RAW_VERSION" >> "$GITHUB_OUTPUT"
           printf 'dmg_name=AranetMonitor-%s.dmg\n' "$RAW_VERSION" >> "$GITHUB_OUTPUT"
 
+      # Compile before importing signing keys or exposing notarization secrets to build steps.
+      - name: Build app bundle
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: ./build.sh --universal
+
+      - name: Package dry-run DMG
+        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: ./build.sh --dmg-only
+
       - name: Configure Developer ID signing
         id: signing
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
           DEVELOPER_ID_CERT_P12: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
           DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
           CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
@@ -63,24 +76,15 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          if [[ -z "$DEVELOPER_ID_CERT_P12" ]]; then
-            if [[ "$IS_TAG" == "true" ]]; then
-              echo "::error::Tagged releases require Developer ID signing and App Store Connect notarization secrets."
-              exit 1
-            fi
-            echo "::warning::DEVELOPER_ID_CERT_P12 is not set; building ad-hoc signed DMG for manual dry run."
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           for var in \
+            DEVELOPER_ID_CERT_P12 \
             DEVELOPER_ID_CERT_PASSWORD \
             CODESIGN_IDENTITY \
             APP_STORE_CONNECT_KEY_P8 \
             APP_STORE_CONNECT_KEY_ID \
             APP_STORE_CONNECT_ISSUER_ID; do
             if [[ -z "${!var}" ]]; then
-              echo "::error::DEVELOPER_ID_CERT_P12 is set, so $var must also be set."
+              echo "::error::Tagged releases require $var to be set."
               exit 1
             fi
           done
@@ -98,7 +102,9 @@ jobs:
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security import "$CERT_PATH" \
             -P "$DEVELOPER_ID_CERT_PASSWORD" \
-            -A \
+            -x \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security \
             -t cert \
             -f pkcs12 \
             -k "$KEYCHAIN_PATH"
@@ -115,23 +121,19 @@ jobs:
 
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build, package, and notarize
+      - name: Sign, package, and notarize
+        if: steps.signing.outputs.signed == 'true'
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
           BUILD_NUMBER: ${{ github.run_number }}
-          SIGNED: ${{ steps.signing.outputs.signed }}
-          CODESIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.CODESIGN_IDENTITY || '-' }}
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
           APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
-          ./build.sh --universal
-
-          if [[ "$SIGNED" != "true" ]]; then
-            ./build.sh --dmg-only
-            exit 0
-          fi
+          codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" build/AranetMonitor.app
+          codesign --verify --strict --verbose=2 build/AranetMonitor.app
 
           NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
           APP_ZIP_PATH="$RUNNER_TEMP/AranetMonitor-app.zip"
@@ -201,7 +203,7 @@ jobs:
 
   publish:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.signed == 'true'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.signed == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -225,8 +227,7 @@ jobs:
             gh release upload "$TAG" \
               "dist/$DMG_NAME" \
               "dist/SHA256SUMS" \
-              --repo "$REPO" \
-              --clobber
+              --repo "$REPO"
           else
             EXTRA_ARGS=()
             if [[ "$TAG" == *-* ]]; then

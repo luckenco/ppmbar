@@ -97,12 +97,10 @@ if [[ "$DMG_ONLY" != "1" ]]; then
 
     xattr -cr "$BUNDLE_DIR"
 
-    if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
-        codesign --force --sign - "$BUNDLE_DIR"
-    else
-        codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$BUNDLE_DIR"
-        codesign --verify --strict --verbose=2 "$BUNDLE_DIR"
-    fi
+    SIGN_ARGS=(--force --options runtime --sign "$CODESIGN_IDENTITY")
+    [[ "$CODESIGN_IDENTITY" != "-" ]] && SIGN_ARGS+=(--timestamp)
+    codesign "${SIGN_ARGS[@]}" "$BUNDLE_DIR"
+    codesign --verify --strict --verbose=2 "$BUNDLE_DIR"
 
     echo "Built $BUNDLE_DIR (version $VERSION, build $BUILD_NUMBER)"
 fi
