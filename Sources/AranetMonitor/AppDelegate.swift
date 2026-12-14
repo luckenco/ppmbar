@@ -4,12 +4,13 @@ import CoreBluetooth
 import Foundation
 import ServiceManagement
 
-enum StatusPresentation {
+enum StatusPresentation: Equatable {
     case bluetoothUnavailable(message: String, isError: Bool)
     case scanning
+    case waitingForPinnedSensor(name: String)
     case smartHomeDisabled(name: String)
     case awaitingCO2(name: String)
-    case reading(sensor: DiscoveredSensor, name: String, co2: Int, stale: Bool)
+    case reading(name: String, co2: Int, rssi: Int, alerting: Bool, aboveThreshold: Bool, stale: Bool)
 }
 
 @MainActor
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     var menu: NSMenu!
     private var refreshTimer: Timer?
+    private var lastPresentation: StatusPresentation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         selector.pinnedSensorID = settings.pinnedSensorID
@@ -48,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let now = Date()
+                self.selector.prune(at: now)
+                if self.alertEngine.trackedSensorCount > 0 {
+                    self.alertEngine.prune(retaining: Set(self.selector.sensors.keys))
+                }
                 self.selector.select(at: now)
                 self.maybeNotifyActiveSensor(at: now)
                 self.updateStatusItem(at: now)
@@ -72,8 +78,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     ) {
         let now = Date()
         selector.observe(id: sensorID, advertisedName: name, rssi: rssi, payload: payload, at: now)
-        if case .reading(let reading) = payload {
+        if selector.sensors[sensorID] != nil, case .reading(let reading) = payload {
             alertEngine.ingest(sensorID: sensorID, reading: reading, at: now)
+        }
+        if alertEngine.trackedSensorCount > selector.sensors.count {
+            alertEngine.prune(retaining: Set(selector.sensors.keys))
         }
 
         maybeNotifyActiveSensor(at: now)
@@ -87,12 +96,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let co2 = reading.co2,
               selector.isReachable(active, at: now),
               !reading.isStale(observedAt: active.lastSeen, now: now),
-              alertEngine.claimNotification(for: active.id, currentCO2: co2) else {
+              alertEngine.claimNotification(for: active.id, currentCO2: co2, at: now) else {
             return
         }
 
         let name = settings.displayName(for: active.id, fallback: active.advertisedName)
-        notifications?.sendOpenWindowAlert(co2: co2, sensorName: name, threshold: settings.highThresholdPPM)
+        notifications?.sendOpenWindowAlert(
+            sensorID: active.id,
+            co2: co2,
+            sensorName: name,
+            threshold: settings.highThresholdPPM
+        )
     }
 
     // MARK: - Menu Bar Display
@@ -115,6 +129,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         guard let active = selector.activeSensor else {
+            if let pinnedID = settings.pinnedSensorID {
+                let name = settings.displayName(for: pinnedID, fallback: "Pinned Sensor")
+                return .waitingForPinnedSensor(name: name)
+            }
             return .scanning
         }
 
@@ -127,14 +145,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return .awaitingCO2(name: name)
             }
             let stale = !selector.isReachable(active, at: now) || reading.isStale(observedAt: active.lastSeen, now: now)
-            return .reading(sensor: active, name: name, co2: co2, stale: stale)
+            return .reading(
+                name: name,
+                co2: co2,
+                rssi: active.lastRSSI,
+                alerting: alertEngine.phase(for: active.id).isAlerting,
+                aboveThreshold: co2 >= settings.highThresholdPPM,
+                stale: stale
+            )
         }
     }
 
     private func updateStatusItem(at now: Date = Date()) {
         guard let button = statusItem.button else { return }
+        let presentation = statusPresentation(at: now)
+        guard presentation != lastPresentation else { return }
+        lastPresentation = presentation
 
-        switch statusPresentation(at: now) {
+        switch presentation {
         case .bluetoothUnavailable(let message, let isError):
             button.image = symbolImage(
                 isError ? "exclamationmark.circle" : "antenna.radiowaves.left.and.right",
@@ -149,6 +177,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.title = " --"
             button.toolTip = "Scanning for nearby Aranet4 sensors..."
 
+        case .waitingForPinnedSensor(let name):
+            button.image = symbolImage("antenna.radiowaves.left.and.right", color: .secondaryLabelColor, pointSize: 11)
+            button.title = " --"
+            button.toolTip = "Waiting for pinned sensor: \(name)..."
+
         case .smartHomeDisabled(let name):
             button.image = symbolImage("exclamationmark.circle", color: .systemOrange, pointSize: 12)
             button.title = " Setup"
@@ -159,24 +192,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.title = " --"
             button.toolTip = "\(name): waiting for valid CO2 reading"
 
-        case .reading(let active, let name, let co2, let stale):
-            button.image = readingIcon(co2: co2, alerting: alertEngine.phase(for: active.id).isAlerting, stale: stale)
+        case .reading(let name, let co2, let rssi, let alerting, let aboveThreshold, let stale):
+            button.image = readingIcon(alerting: alerting, aboveThreshold: aboveThreshold, stale: stale)
             button.attributedTitle = NSAttributedString(
                 string: " \(co2) ppm",
                 attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)]
             )
-            button.toolTip = "\(name): \(co2) ppm (RSSI \(active.lastRSSI) dBm)"
+            button.toolTip = "\(name): \(co2) ppm (RSSI \(rssi) dBm)"
         }
     }
 
-    private func readingIcon(co2: Int, alerting: Bool, stale: Bool) -> NSImage? {
+    private func readingIcon(alerting: Bool, aboveThreshold: Bool, stale: Bool) -> NSImage? {
         if stale {
             return symbolImage("circle.dotted", color: .secondaryLabelColor, pointSize: 10)
         }
         if alerting {
             return symbolImage("exclamationmark.triangle.fill", color: .systemRed, pointSize: 12)
         }
-        if co2 >= settings.highThresholdPPM {
+        if aboveThreshold {
             return symbolImage("circle.fill", color: .systemOrange, pointSize: 9)
         }
         return symbolImage("circle.fill", color: .systemGreen, pointSize: 9)

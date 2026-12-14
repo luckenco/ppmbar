@@ -7,6 +7,7 @@ import ServiceManagement
 extension AppDelegate {
     private static let thresholdOptions = [700, 800, 900, 1000, 1200]
     private static let scanIntervalOptions = [30, 60, 120, 300, 600]
+    private static let maxDisplayedSensors = 15
 
     func menuWillOpen(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -19,6 +20,9 @@ extension AppDelegate {
         case .scanning:
             addLabel("Scanning for Aranet4 sensors...")
             addLabel("Ensure Smart Home integrations are enabled in Aranet Home.")
+            menu.addItem(.separator())
+        case .waitingForPinnedSensor(let name):
+            addLabel("Waiting for pinned sensor: \(name)...")
             menu.addItem(.separator())
         case .smartHomeDisabled:
             addLabel("Enable \"Smart Home integrations\" in Aranet Home app")
@@ -85,10 +89,26 @@ extension AppDelegate {
     }
 
     private func appendSensorListSection(at now: Date) {
-        let activePin = settings.pinnedSensorID.flatMap { selector.sensors[$0] }?.id
-        addAction("Auto (Nearest Sensor)", action: #selector(selectSensor(_:)), checked: activePin == nil)
+        let pinnedID = settings.pinnedSensorID
+        addAction("Auto (Nearest Sensor)", action: #selector(selectSensor(_:)), checked: pinnedID == nil)
 
-        for sensor in selector.sortedSensors {
+        var remaining = Self.maxDisplayedSensors
+        if let pinnedID, selector.sensors[pinnedID] == nil {
+            let name = settings.displayName(for: pinnedID, fallback: "Pinned Sensor")
+            let item = addAction(
+                "\(name) - waiting...",
+                action: #selector(selectSensor(_:)),
+                checked: true
+            )
+            item.representedObject = pinnedID
+            remaining -= 1
+        }
+
+        let sorted = selector.sortedSensors
+        let prioritized = sorted.filter { $0.id == pinnedID || selector.isReachable($0, at: now) }
+            + sorted.filter { $0.id != pinnedID && !selector.isReachable($0, at: now) }
+
+        for sensor in prioritized.prefix(remaining) {
             let name = settings.displayName(for: sensor.id, fallback: sensor.advertisedName)
             let co2Text: String
             switch sensor.payload {
@@ -98,12 +118,12 @@ extension AppDelegate {
                 co2Text = "Smart Home off"
             }
             let reach = selector.isReachable(sensor, at: now) ? "\(sensor.lastRSSI) dBm" : "offline"
-            let marker = (activePin == nil && selector.activeSensorID == sensor.id) ? " *" : ""
+            let marker = (pinnedID == nil && selector.activeSensorID == sensor.id) ? " *" : ""
 
             let item = addAction(
                 "\(name)\(marker) - \(co2Text) (\(reach))",
                 action: #selector(selectSensor(_:)),
-                checked: activePin == sensor.id
+                checked: pinnedID == sensor.id
             )
             item.representedObject = sensor.id
         }

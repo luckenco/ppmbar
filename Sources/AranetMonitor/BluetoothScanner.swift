@@ -7,11 +7,12 @@ import Foundation
 final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
     private enum ScanPhase {
         case inactive
-        case discovering
+        case discovering(Timer)
         case scanningWindow(Timer)
         case idleWindow(Timer)
     }
 
+    private let discoveryTimeoutSeconds: TimeInterval = 30.0
     private let scanWindowSeconds: TimeInterval = 6.0
 
     private var central: CBCentralManager?
@@ -59,10 +60,19 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
         }
         switch phase {
         case .discovering, .inactive:
-            transition(to: .discovering)
+            enterDiscovering()
         case .scanningWindow, .idleWindow:
             enterScanningWindow()
         }
+    }
+
+    private func enterDiscovering() {
+        let timer = Timer.scheduledTimer(withTimeInterval: discoveryTimeoutSeconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.enterIdleWindow()
+            }
+        }
+        transition(to: .discovering(timer))
     }
 
     private func enterScanningWindow() {
@@ -86,9 +96,9 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
 
     private func transition(to newPhase: ScanPhase) {
         switch phase {
-        case .scanningWindow(let timer), .idleWindow(let timer):
+        case .discovering(let timer), .scanningWindow(let timer), .idleWindow(let timer):
             timer.invalidate()
-        case .inactive, .discovering:
+        case .inactive:
             break
         }
 
@@ -114,7 +124,11 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             bluetoothState = state
             onStateChange?(state)
-            transition(to: state == .poweredOn ? .discovering : .inactive)
+            if state == .poweredOn {
+                enterDiscovering()
+            } else {
+                transition(to: .inactive)
+            }
         }
     }
 

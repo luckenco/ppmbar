@@ -11,14 +11,14 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func sendOpenWindowAlert(co2: Int, sensorName: String, threshold: Int) {
+    func sendOpenWindowAlert(sensorID: String, co2: Int, sensorName: String, threshold: Int) {
         let content = UNMutableNotificationContent()
         content.title = "Open a window"
         content.body = "\(sensorName) CO2 reached \(co2) ppm (threshold: \(threshold) ppm)."
         content.sound = .default
 
         let request = UNNotificationRequest(
-            identifier: "co2-high-\(sensorName)",
+            identifier: "co2-high-\(sensorID)",
             content: content,
             trigger: nil
         )
