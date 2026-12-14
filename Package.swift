@@ -13,6 +13,10 @@ let package = Package(
         .target(
             name: "AranetCore"
         ),
+        .executableTarget(
+            name: "AranetMonitor",
+            dependencies: ["AranetCore"]
+        ),
         .testTarget(
             name: "AranetCoreTests",
             dependencies: ["AranetCore"]
