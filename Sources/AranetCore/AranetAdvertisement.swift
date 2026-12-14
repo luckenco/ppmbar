@@ -30,15 +30,18 @@ public struct AranetReading: Sendable, Equatable {
         self.counter = counter
     }
 
-    public var isStale: Bool {
-        intervalSeconds > 0 && ageSeconds > intervalSeconds + 60
+    public func totalAgeSeconds(observedAt: Date, now: Date) -> Int {
+        ageSeconds + max(0, Int(now.timeIntervalSince(observedAt)))
+    }
+
+    public func isStale(observedAt: Date, now: Date) -> Bool {
+        intervalSeconds > 0 && totalAgeSeconds(observedAt: observedAt, now: now) > intervalSeconds + 60
     }
 }
 
-public enum AranetAdvertisementResult: Sendable, Equatable {
+public enum SensorPayload: Sendable, Equatable {
     case reading(AranetReading)
     case smartHomeDisabled
-    case ignored
 }
 
 public enum AranetAdvertisementParser {
@@ -46,20 +49,20 @@ public enum AranetAdvertisementParser {
     public static let companyID: UInt16 = 0x0702
 
     /// Parse CoreBluetooth's `CBAdvertisementDataManufacturerDataKey` blob (starts with 2-byte company ID).
-    public static func parse(manufacturerData: Data, localName: String?) -> AranetAdvertisementResult {
+    public static func parse(manufacturerData: Data, localName: String?) -> SensorPayload? {
         guard manufacturerData.count >= 3, u16LE(manufacturerData, at: 0) == companyID else {
-            return .ignored
+            return nil
         }
 
         if let name = localName,
            name.hasPrefix("Aranet2") || name.hasPrefix("AranetRn") || name.hasPrefix("AranetRad") {
-            return .ignored
+            return nil
         }
 
         let payloadLength = manufacturerData.count - 2
         let isAranet4 = (localName?.hasPrefix("Aranet4") ?? false) || payloadLength == 7 || payloadLength == 22
         guard isAranet4 else {
-            return .ignored
+            return nil
         }
 
         // Bit 5 of flags byte (payload offset 0, raw offset 2) indicates Smart Home integrations enabled.
@@ -69,7 +72,7 @@ public enum AranetAdvertisementParser {
         }
 
         guard payloadLength >= 21 else {
-            return .ignored
+            return nil
         }
 
         return .reading(decodeReading(manufacturerData))

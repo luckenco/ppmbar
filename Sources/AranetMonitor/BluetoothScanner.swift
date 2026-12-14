@@ -5,83 +5,106 @@ import Foundation
 
 @MainActor
 final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
+    private enum ScanPhase {
+        case inactive
+        case discovering
+        case scanningWindow(Timer)
+        case idleWindow(Timer)
+    }
+
     private let scanWindowSeconds: TimeInterval = 6.0
 
-    private var central: CBCentralManager!
-    private var cycleTimer: Timer?
-    private var hasDiscoveredSensor = false
+    private var central: CBCentralManager?
+    private var phase: ScanPhase = .inactive
 
     var scanIntervalSeconds: Int = 300 {
         didSet {
-            if scanIntervalSeconds != oldValue, central.state == .poweredOn {
-                startScanWindow()
+            guard scanIntervalSeconds != oldValue else { return }
+            switch phase {
+            case .scanningWindow, .idleWindow:
+                enterScanningWindow()
+            case .inactive, .discovering:
+                break
             }
         }
     }
 
     private(set) var bluetoothState: CBManagerState = .unknown
     var onStateChange: ((CBManagerState) -> Void)?
-    /// Passes a decoded Aranet4 reading, or `nil` when the sensor has Smart Home integrations disabled.
-    var onAdvertisement: ((String, String?, Int, AranetReading?) -> Void)?
+    var onAdvertisement: ((String, String?, Int, SensorPayload) -> Void)?
 
-    override init() {
-        super.init()
-        self.central = CBCentralManager(delegate: self, queue: nil)
+    func start() {
+        guard central == nil else { return }
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(handleWake),
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
+        central = CBCentralManager(delegate: self, queue: nil)
     }
 
     func stop() {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        stopScanning()
-    }
-
-    private func stopScanning() {
-        cycleTimer?.invalidate()
-        cycleTimer = nil
-        if central.isScanning {
-            central.stopScan()
-        }
+        central?.delegate = nil
+        transition(to: .inactive)
+        central = nil
     }
 
     @objc private func handleWake() {
-        startScanWindow()
+        guard central?.state == .poweredOn else { return }
+        // Force a clean scan restart because CoreBluetooth can stay wedged after sleep.
+        if central?.isScanning == true {
+            central?.stopScan()
+        }
+        switch phase {
+        case .discovering, .inactive:
+            transition(to: .discovering)
+        case .scanningWindow, .idleWindow:
+            enterScanningWindow()
+        }
     }
 
-    private func startScanWindow() {
-        cycleTimer?.invalidate()
-        guard central.state == .poweredOn else { return }
-
-        if !central.isScanning {
-            central.scanForPeripherals(
-                withServices: nil,
-                options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
-            )
-        }
-
-        if hasDiscoveredSensor {
-            cycleTimer = Timer.scheduledTimer(withTimeInterval: scanWindowSeconds, repeats: false) { [weak self] _ in
-                Task { @MainActor in
-                    self?.enterIdleWindow()
-                }
+    private func enterScanningWindow() {
+        let timer = Timer.scheduledTimer(withTimeInterval: scanWindowSeconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.enterIdleWindow()
             }
         }
+        transition(to: .scanningWindow(timer))
     }
 
     private func enterIdleWindow() {
-        cycleTimer?.invalidate()
-        if central.isScanning {
-            central.stopScan()
+        let idleSeconds = max(10.0, TimeInterval(scanIntervalSeconds) - scanWindowSeconds)
+        let timer = Timer.scheduledTimer(withTimeInterval: idleSeconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.enterScanningWindow()
+            }
+        }
+        transition(to: .idleWindow(timer))
+    }
+
+    private func transition(to newPhase: ScanPhase) {
+        switch phase {
+        case .scanningWindow(let timer), .idleWindow(let timer):
+            timer.invalidate()
+        case .inactive, .discovering:
+            break
         }
 
-        let idleSeconds = max(10.0, TimeInterval(scanIntervalSeconds) - scanWindowSeconds)
-        cycleTimer = Timer.scheduledTimer(withTimeInterval: idleSeconds, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                self?.startScanWindow()
+        phase = newPhase
+
+        switch newPhase {
+        case .discovering, .scanningWindow:
+            if let central, central.state == .poweredOn, !central.isScanning {
+                central.scanForPeripherals(
+                    withServices: nil,
+                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+                )
+            }
+        case .inactive, .idleWindow:
+            if central?.isScanning == true {
+                central?.stopScan()
             }
         }
     }
@@ -91,11 +114,7 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             bluetoothState = state
             onStateChange?(state)
-            if state == .poweredOn {
-                startScanWindow()
-            } else {
-                stopScanning()
-            }
+            transition(to: state == .poweredOn ? .discovering : .inactive)
         }
     }
 
@@ -110,13 +129,7 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
         }
 
         let localName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
-        let reading: AranetReading?
-        switch AranetAdvertisementParser.parse(manufacturerData: mfgData, localName: localName) {
-        case .reading(let decoded):
-            reading = decoded
-        case .smartHomeDisabled:
-            reading = nil
-        case .ignored:
+        guard let payload = AranetAdvertisementParser.parse(manufacturerData: mfgData, localName: localName) else {
             return
         }
 
@@ -124,11 +137,10 @@ final class BluetoothScanner: NSObject, CBCentralManagerDelegate {
         let rssiValue = RSSI.intValue
 
         MainActor.assumeIsolated {
-            if !hasDiscoveredSensor {
-                hasDiscoveredSensor = true
-                startScanWindow()
+            if case .discovering = phase, case .reading = payload {
+                enterScanningWindow()
             }
-            onAdvertisement?(id, localName, rssiValue, reading)
+            onAdvertisement?(id, localName, rssiValue, payload)
         }
     }
 }

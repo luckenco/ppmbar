@@ -6,8 +6,12 @@ public struct DiscoveredSensor: Sendable, Equatable {
     public var smoothedRSSI: Double
     public var lastRSSI: Int
     public var lastSeen: Date
-    public var reading: AranetReading?
-    public var smartHomeDisabled: Bool
+    public var payload: SensorPayload
+
+    public var reading: AranetReading? {
+        if case .reading(let reading) = payload { return reading }
+        return nil
+    }
 }
 
 /// Picks the nearest Aranet4 sensor using smoothed RSSI with hysteresis and hold time so
@@ -41,8 +45,7 @@ public struct NearestSensorSelector: Sendable {
         id: String,
         advertisedName: String?,
         rssi: Int,
-        reading: AranetReading?,
-        smartHomeDisabled: Bool = false,
+        payload: SensorPayload,
         at now: Date
     ) -> String? {
         // CoreBluetooth reports 127 when RSSI is unavailable.
@@ -57,13 +60,7 @@ public struct NearestSensorSelector: Sendable {
                 existing.lastRSSI = validRSSI
             }
             existing.lastSeen = now
-            if let reading {
-                existing.reading = reading
-                existing.smartHomeDisabled = false
-            } else if smartHomeDisabled {
-                existing.reading = nil
-                existing.smartHomeDisabled = true
-            }
+            existing.payload = payload
             sensors[id] = existing
         } else {
             let initialRSSI = validRSSI ?? -95
@@ -73,8 +70,7 @@ public struct NearestSensorSelector: Sendable {
                 smoothedRSSI: Double(initialRSSI),
                 lastRSSI: initialRSSI,
                 lastSeen: now,
-                reading: reading,
-                smartHomeDisabled: smartHomeDisabled
+                payload: payload
             )
         }
 

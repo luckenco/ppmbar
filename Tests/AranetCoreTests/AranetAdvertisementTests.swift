@@ -31,7 +31,6 @@ struct AranetAdvertisementTests {
         #expect(reading.intervalSeconds == 300)
         #expect(reading.ageSeconds == 156)
         #expect(reading.counter == 0xf3)
-        #expect(!reading.isStale)
 
         // Same packet still decodes by length when macOS omits localName.
         #expect(AranetAdvertisementParser.parse(manufacturerData: data, localName: nil) == .reading(reading))
@@ -53,14 +52,12 @@ struct AranetAdvertisementTests {
         wrongVendor[0] = 0x4c
         wrongVendor[1] = 0x00
         #expect(
-            AranetAdvertisementParser.parse(manufacturerData: Data(wrongVendor), localName: "Aranet4 12345")
-                == .ignored
+            AranetAdvertisementParser.parse(manufacturerData: Data(wrongVendor), localName: "Aranet4 12345") == nil
         )
 
         // Otherwise valid 24-byte packet advertised by an Aranet2 sensor.
         #expect(
-            AranetAdvertisementParser.parse(manufacturerData: Data(validBytes), localName: "Aranet2 11111")
-                == .ignored
+            AranetAdvertisementParser.parse(manufacturerData: Data(validBytes), localName: "Aranet2 11111") == nil
         )
     }
 
@@ -87,5 +84,17 @@ struct AranetAdvertisementTests {
         #expect(reading.temperatureC == nil)
         #expect(reading.pressureHPa == nil)
         #expect(reading.humidity == nil)
+    }
+
+    @Test
+    func elapsedTimeStalenessAccountsForTimeSinceObservation() {
+        let reading = AranetReading(
+            co2: 700, temperatureC: 21.0, pressureHPa: 1013.0, humidity: 45,
+            battery: 80, intervalSeconds: 300, ageSeconds: 10, counter: 1
+        )
+        let observedAt = Date(timeIntervalSince1970: 1000)
+
+        #expect(!reading.isStale(observedAt: observedAt, now: observedAt.addingTimeInterval(350)))
+        #expect(reading.isStale(observedAt: observedAt, now: observedAt.addingTimeInterval(351)))
     }
 }

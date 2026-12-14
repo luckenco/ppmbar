@@ -60,4 +60,30 @@ struct CO2AlertEngineTests {
         #expect(ingest(820, counter: nil, after: 30, age: 40) == .pendingHigh(consecutive: 1))
         #expect(ingest(835, counter: nil, after: 295, age: 3) == .alerting(clearingCount: 0))
     }
+
+    @Test
+    mutating func notificationLatchResetsOnClearOrThresholdChangeAndSkipsBelowThreshold() {
+        ingest(820, counter: 1, after: 0)
+        ingest(850, counter: 2, after: 300)
+
+        // Below-threshold reading is rejected without consuming the latch; valid claim fires once.
+        #expect(engine.claimNotification(for: "a", currentCO2: 740) == false)
+        #expect(engine.claimNotification(for: "a", currentCO2: 850) == true)
+        #expect(engine.claimNotification(for: "a", currentCO2: 850) == false)
+
+        // Hysteresis wobble preserves notified state; full clear resets it for the next episode.
+        ingest(740, counter: 3, after: 600)
+        #expect(engine.phase(for: "a") == .alerting(clearingCount: 1, notified: true))
+        ingest(730, counter: 4, after: 900)
+        #expect(engine.phase(for: "a") == .normal)
+
+        ingest(830, counter: 5, after: 1200)
+        ingest(860, counter: 6, after: 1500)
+        #expect(engine.claimNotification(for: "a", currentCO2: 860) == true)
+
+        // Changing threshold resets both phase and notification latch.
+        engine.highThresholdPPM = 900
+        #expect(engine.phase(for: "a") == .normal)
+        #expect(engine.claimNotification(for: "a", currentCO2: 950) == false)
+    }
 }

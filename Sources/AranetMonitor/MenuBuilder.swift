@@ -12,20 +12,19 @@ extension AppDelegate {
         menu.removeAllItems()
         let now = Date()
 
-        if let notice = bluetoothNotice(scanner.bluetoothState) {
-            addLabel(notice)
+        switch statusPresentation(at: now) {
+        case .bluetoothUnavailable(let message, _):
+            addLabel(message)
             menu.addItem(.separator())
-        }
-
-        if let active = selector.activeSensor {
-            if active.smartHomeDisabled && active.reading == nil {
-                addLabel("Enable \"Smart Home integrations\" in Aranet Home app")
-                menu.addItem(.separator())
-            }
-        } else {
+        case .scanning:
             addLabel("Scanning for Aranet4 sensors...")
             addLabel("Ensure Smart Home integrations are enabled in Aranet Home.")
             menu.addItem(.separator())
+        case .smartHomeDisabled:
+            addLabel("Enable \"Smart Home integrations\" in Aranet Home app")
+            menu.addItem(.separator())
+        case .awaitingCO2, .reading:
+            break
         }
 
         appendSensorListSection(at: now)
@@ -48,8 +47,15 @@ extension AppDelegate {
 
         if let reading = active.reading {
             switch alertEngine.phase(for: active.id) {
-            case .alerting:
-                addLabel("Open a window - CO2 >= \(settings.highThresholdPPM) ppm", to: sub)
+            case .alerting(let clearingCount, _):
+                if clearingCount > 0 {
+                    addLabel(
+                        "Open a window - clearing (\(clearingCount)/\(alertEngine.requiredReadings))",
+                        to: sub
+                    )
+                } else {
+                    addLabel("Open a window - CO2 >= \(settings.highThresholdPPM) ppm", to: sub)
+                }
             case .pendingHigh(let count):
                 let req = alertEngine.requiredReadings
                 addLabel("CO2 >= \(settings.highThresholdPPM) ppm (confirming \(count)/\(req)...)", to: sub)
@@ -67,7 +73,7 @@ extension AppDelegate {
             let pressStr = reading.pressureHPa.map { String(format: "%.1f hPa", $0) } ?? "--"
             addLabel("Pressure: \(pressStr)  Battery: \(reading.battery)%", to: sub)
 
-            let totalAge = reading.ageSeconds + max(0, Int(now.timeIntervalSince(active.lastSeen)))
+            let totalAge = reading.totalAgeSeconds(observedAt: active.lastSeen, now: now)
             addLabel("Measured \(formatAge(totalAge)) ago  Signal: \(active.lastRSSI) dBm", to: sub)
         }
 
@@ -79,19 +85,25 @@ extension AppDelegate {
     }
 
     private func appendSensorListSection(at now: Date) {
-        addAction("Auto (Nearest Sensor)", action: #selector(selectSensor(_:)), checked: settings.pinnedSensorID == nil)
+        let activePin = settings.pinnedSensorID.flatMap { selector.sensors[$0] }?.id
+        addAction("Auto (Nearest Sensor)", action: #selector(selectSensor(_:)), checked: activePin == nil)
 
         for sensor in selector.sortedSensors {
             let name = settings.displayName(for: sensor.id, fallback: sensor.advertisedName)
-            let fallbackText = sensor.smartHomeDisabled ? "Smart Home off" : "--"
-            let co2Text = sensor.reading?.co2.map { "\($0) ppm" } ?? fallbackText
+            let co2Text: String
+            switch sensor.payload {
+            case .reading(let reading):
+                co2Text = reading.co2.map { "\($0) ppm" } ?? "--"
+            case .smartHomeDisabled:
+                co2Text = "Smart Home off"
+            }
             let reach = selector.isReachable(sensor, at: now) ? "\(sensor.lastRSSI) dBm" : "offline"
-            let marker = (settings.pinnedSensorID == nil && selector.activeSensorID == sensor.id) ? " *" : ""
+            let marker = (activePin == nil && selector.activeSensorID == sensor.id) ? " *" : ""
 
             let item = addAction(
                 "\(name)\(marker) - \(co2Text) (\(reach))",
                 action: #selector(selectSensor(_:)),
-                checked: settings.pinnedSensorID == sensor.id
+                checked: activePin == sensor.id
             )
             item.representedObject = sensor.id
         }

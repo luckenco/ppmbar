@@ -20,8 +20,7 @@ struct NearestSensorSelectorTests {
             id: id,
             advertisedName: nil,
             rssi: rssi,
-            reading: smartHomeDisabled ? nil : sample,
-            smartHomeDisabled: smartHomeDisabled,
+            payload: smartHomeDisabled ? .smartHomeDisabled : .reading(sample),
             at: start.addingTimeInterval(seconds)
         )
     }

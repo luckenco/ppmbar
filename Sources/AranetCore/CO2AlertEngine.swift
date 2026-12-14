@@ -3,7 +3,7 @@ import Foundation
 public enum CO2AlertPhase: Sendable, Equatable {
     case normal
     case pendingHigh(consecutive: Int)
-    case alerting(clearingCount: Int)
+    case alerting(clearingCount: Int, notified: Bool = false)
 
     public var isAlerting: Bool {
         if case .alerting = self { return true }
@@ -66,6 +66,15 @@ public struct CO2AlertEngine: Sendable {
         states[sensorID]?.phase ?? .normal
     }
 
+    public mutating func claimNotification(for sensorID: String, currentCO2: Int) -> Bool {
+        guard currentCO2 >= highThresholdPPM,
+              case .alerting(let clearingCount, notified: false) = states[sensorID]?.phase else {
+            return false
+        }
+        states[sensorID]?.phase = .alerting(clearingCount: clearingCount, notified: true)
+        return true
+    }
+
     private func nextPhase(from phase: CO2AlertPhase, co2: Int) -> CO2AlertPhase {
         let consecutive: Int
         switch phase {
@@ -73,15 +82,19 @@ public struct CO2AlertEngine: Sendable {
             consecutive = 0
         case .pendingHigh(let count):
             consecutive = count
-        case .alerting(let clearingCount):
-            guard co2 <= clearThresholdPPM else { return .alerting(clearingCount: 0) }
+        case .alerting(let clearingCount, let notified):
+            guard co2 <= clearThresholdPPM else {
+                return .alerting(clearingCount: 0, notified: notified)
+            }
             let next = clearingCount + 1
-            return next >= requiredReadings ? .normal : .alerting(clearingCount: next)
+            return next >= requiredReadings ? .normal : .alerting(clearingCount: next, notified: notified)
         }
 
         guard co2 >= highThresholdPPM else { return .normal }
         let next = consecutive + 1
-        return next >= requiredReadings ? .alerting(clearingCount: 0) : .pendingHigh(consecutive: next)
+        return next >= requiredReadings
+            ? .alerting(clearingCount: 0, notified: false)
+            : .pendingHigh(consecutive: next)
     }
 
     private func isDistinctMeasurement(_ reading: AranetReading, measuredAt: Date, previous: SensorState) -> Bool {
