@@ -34,7 +34,6 @@ jobs:
       - name: Resolve and validate version
         id: meta
         env:
-          EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
           REF_NAME: ${{ github.ref_name }}
           IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -66,7 +65,7 @@ jobs:
         run: |
           if [[ -z "$DEVELOPER_ID_CERT_P12" ]]; then
             if [[ "$IS_TAG" == "true" ]]; then
-              echo "::error::Tagged releases require DEVELOPER_ID_CERT_P12, DEVELOPER_ID_CERT_PASSWORD, CODESIGN_IDENTITY, and App Store Connect notarization secrets."
+              echo "::error::Tagged releases require Developer ID signing and App Store Connect notarization secrets."
               exit 1
             fi
             echo "::warning::DEVELOPER_ID_CERT_P12 is not set; building ad-hoc signed DMG for manual dry run."
@@ -116,25 +115,24 @@ jobs:
 
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build and sign universal app
+      - name: Build, package, and notarize
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
           BUILD_NUMBER: ${{ github.run_number }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
           CODESIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.CODESIGN_IDENTITY || '-' }}
-        run: |
-          chmod +x ./build.sh
-          ./build.sh \
-            --universal \
-            --version "$VERSION" \
-            --build-number "$BUILD_NUMBER"
-
-      - name: Notarize and staple app bundle
-        if: steps.signing.outputs.signed == 'true'
-        env:
           APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
+          ./build.sh --universal
+
+          if [[ "$SIGNED" != "true" ]]; then
+            ./build.sh --dmg-only
+            exit 0
+          fi
+
           NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
           APP_ZIP_PATH="$RUNNER_TEMP/AranetMonitor-app.zip"
           trap 'rm -f "$NOTARY_KEY_PATH" "$APP_ZIP_PATH"' EXIT
@@ -146,76 +144,38 @@ jobs:
             printf '%s' "$APP_STORE_CONNECT_KEY_P8" | base64 --decode > "$NOTARY_KEY_PATH"
           fi
 
+          NOTARY_AUTH=(
+            --key "$NOTARY_KEY_PATH"
+            --key-id "$APP_STORE_CONNECT_KEY_ID"
+            --issuer "$APP_STORE_CONNECT_ISSUER_ID"
+          )
+
+          notarize() {
+            local target="$1"
+            local result status id
+            result="$(xcrun notarytool submit "$target" "${NOTARY_AUTH[@]}" --wait --output-format json)"
+            echo "$result"
+
+            status="$(printf '%s' "$result" | jq -r '.status')"
+            if [[ "$status" != "Accepted" ]]; then
+              id="$(printf '%s' "$result" | jq -r '.id')"
+              xcrun notarytool log "$id" "${NOTARY_AUTH[@]}" || true
+              echo "::error::Notarization failed for $target (status: $status)"
+              exit 1
+            fi
+          }
+
+          # Notarize and staple the .app first so dragging it out of the DMG works offline.
           ditto -c -k --keepParent build/AranetMonitor.app "$APP_ZIP_PATH"
-
-          RESULT_JSON="$(xcrun notarytool submit "$APP_ZIP_PATH" \
-            --key "$NOTARY_KEY_PATH" \
-            --key-id "$APP_STORE_CONNECT_KEY_ID" \
-            --issuer "$APP_STORE_CONNECT_ISSUER_ID" \
-            --wait \
-            --output-format json)"
-          echo "$RESULT_JSON"
-
-          STATUS="$(printf '%s' "$RESULT_JSON" | jq -r '.status')"
-          SUBMISSION_ID="$(printf '%s' "$RESULT_JSON" | jq -r '.id')"
-          if [[ "$STATUS" != "Accepted" ]]; then
-            xcrun notarytool log "$SUBMISSION_ID" \
-              --key "$NOTARY_KEY_PATH" \
-              --key-id "$APP_STORE_CONNECT_KEY_ID" \
-              --issuer "$APP_STORE_CONNECT_ISSUER_ID" || true
-            echo "::error::App notarization failed with status: $STATUS"
-            exit 1
-          fi
-
+          notarize "$APP_ZIP_PATH"
           xcrun stapler staple build/AranetMonitor.app
           xcrun stapler validate build/AranetMonitor.app
           spctl --assess --type execute --verbose=4 build/AranetMonitor.app
 
-      - name: Package and sign DMG
-        env:
-          VERSION: ${{ steps.meta.outputs.version }}
-          CODESIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.CODESIGN_IDENTITY || '-' }}
-        run: |
-          ./build.sh --dmg-only --version "$VERSION"
-
-      - name: Notarize and staple DMG
-        if: steps.signing.outputs.signed == 'true'
-        env:
-          DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
-          APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-        run: |
-          NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
-          trap 'rm -f "$NOTARY_KEY_PATH"' EXIT
-
-          umask 077
-          if [[ "$APP_STORE_CONNECT_KEY_P8" == *"-----BEGIN PRIVATE KEY-----"* ]]; then
-            printf '%s\n' "$APP_STORE_CONNECT_KEY_P8" > "$NOTARY_KEY_PATH"
-          else
-            printf '%s' "$APP_STORE_CONNECT_KEY_P8" | base64 --decode > "$NOTARY_KEY_PATH"
-          fi
-
+          # Package and sign the DMG around the stapled .app, then notarize and staple the DMG.
+          ./build.sh --dmg-only
           DMG_PATH="build/$DMG_NAME"
-          RESULT_JSON="$(xcrun notarytool submit "$DMG_PATH" \
-            --key "$NOTARY_KEY_PATH" \
-            --key-id "$APP_STORE_CONNECT_KEY_ID" \
-            --issuer "$APP_STORE_CONNECT_ISSUER_ID" \
-            --wait \
-            --output-format json)"
-          echo "$RESULT_JSON"
-
-          STATUS="$(printf '%s' "$RESULT_JSON" | jq -r '.status')"
-          SUBMISSION_ID="$(printf '%s' "$RESULT_JSON" | jq -r '.id')"
-          if [[ "$STATUS" != "Accepted" ]]; then
-            xcrun notarytool log "$SUBMISSION_ID" \
-              --key "$NOTARY_KEY_PATH" \
-              --key-id "$APP_STORE_CONNECT_KEY_ID" \
-              --issuer "$APP_STORE_CONNECT_ISSUER_ID" || true
-            echo "::error::DMG notarization failed with status: $STATUS"
-            exit 1
-          fi
-
+          notarize "$DMG_PATH"
           xcrun stapler staple "$DMG_PATH"
           xcrun stapler validate "$DMG_PATH"
           spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
@@ -229,9 +189,7 @@ jobs:
 
       - name: Cleanup signing keychain
         if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/aranet-signing.keychain-db" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/AranetMonitor-app.zip"
+        run: security delete-keychain "$RUNNER_TEMP/aranet-signing.keychain-db" 2>/dev/null || true
 
       - name: Upload release artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -254,27 +212,14 @@ jobs:
           name: release-dmg
           path: dist
 
-      - name: Verify checksums
-        run: |
-          (cd dist && sha256sum -c SHA256SUMS)
-
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          COMMIT_SHA: ${{ github.sha }}
           DMG_NAME: ${{ needs.build.outputs.dmg_name }}
         run: |
-          TAG_SHA="$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.sha')"
-          TAG_TYPE="$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.type')"
-          if [[ "$TAG_TYPE" == "tag" ]]; then
-            TAG_SHA="$(gh api "repos/$REPO/git/tags/$TAG_SHA" --jq '.object.sha')"
-          fi
-          if [[ "$TAG_SHA" != "$COMMIT_SHA" ]]; then
-            echo "::error::Tag $TAG points to $TAG_SHA, expected $COMMIT_SHA."
-            exit 1
-          fi
+          (cd dist && sha256sum -c SHA256SUMS)
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" \

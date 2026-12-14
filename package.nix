@@ -33,7 +33,7 @@ swift.stdenv.mkDerivation (finalAttrs: {
     runHook preInstall
 
     appDir="$out/Applications/AranetMonitor.app"
-    mkdir -p "$appDir/Contents/MacOS" "$out/bin"
+    mkdir -p "$out/bin"
 
     install -Dm755 "$(swiftpmBinPath)/AranetMonitor" "$appDir/Contents/MacOS/AranetMonitor"
 
@@ -41,13 +41,7 @@ swift.stdenv.mkDerivation (finalAttrs: {
       --replace-fail "@VERSION@" "${finalAttrs.version}" \
       --replace-fail "@BUILD_NUMBER@" "${buildNumber}"
 
-    if [ -f packaging/AppIcon.icns ]; then
-      install -Dm644 packaging/AppIcon.icns "$appDir/Contents/Resources/AppIcon.icns"
-      if ! grep -q '<key>CFBundleIconFile</key>' "$appDir/Contents/Info.plist"; then
-        substituteInPlace "$appDir/Contents/Info.plist" \
-          --replace-fail '</dict>' $'    <key>CFBundleIconFile</key>\n    <string>AppIcon</string>\n</dict>'
-      fi
-    fi
+    install -Dm644 packaging/AppIcon.icns "$appDir/Contents/Resources/AppIcon.icns"
 
     # Launch via LaunchServices so TCC attributes Bluetooth/notification permissions
     # to AranetMonitor.app rather than the calling terminal, and the app survives SIGHUP.

@@ -72,11 +72,6 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
     exit 1
 fi
 
-if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
-    echo "Invalid build number '$BUILD_NUMBER' (expected integer)" >&2
-    exit 1
-fi
-
 cd "$ROOT_DIR"
 
 if [[ "$DMG_ONLY" != "1" ]]; then
@@ -92,19 +87,13 @@ if [[ "$DMG_ONLY" != "1" ]]; then
     BIN_PATH="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)/$APP_NAME"
 
     rm -rf "$BUNDLE_DIR"
-    mkdir -p "$MACOS_DIR"
+    mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
     cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
     cp "$ROOT_DIR/packaging/Info.plist" "$CONTENTS_DIR/Info.plist"
+    cp "$ROOT_DIR/packaging/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$CONTENTS_DIR/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$CONTENTS_DIR/Info.plist"
-
-    if [[ -f "$ROOT_DIR/packaging/AppIcon.icns" ]]; then
-        mkdir -p "$RESOURCES_DIR"
-        cp "$ROOT_DIR/packaging/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
-        /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "$CONTENTS_DIR/Info.plist" 2>/dev/null \
-            || /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$CONTENTS_DIR/Info.plist"
-    fi
 
     xattr -cr "$BUNDLE_DIR"
 
@@ -119,11 +108,6 @@ if [[ "$DMG_ONLY" != "1" ]]; then
 fi
 
 if [[ "$CREATE_DMG" == "1" ]]; then
-    if [[ ! -d "$BUNDLE_DIR" ]]; then
-        echo "Missing $BUNDLE_DIR; build the app first." >&2
-        exit 1
-    fi
-
     DMG_PATH="$BUILD_DIR/${APP_NAME}-${VERSION}.dmg"
     STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aranet-monitor-dmg.XXXXXX")"
     trap 'rm -rf "$STAGE_DIR"' EXIT
