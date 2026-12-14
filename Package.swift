@@ -7,7 +7,8 @@ let package = Package(
         .macOS(.v13)
     ],
     products: [
-        .library(name: "AranetCore", targets: ["AranetCore"])
+        .library(name: "AranetCore", targets: ["AranetCore"]),
+        .executable(name: "AranetMonitor", targets: ["AranetMonitor"])
     ],
     targets: [
         .target(
