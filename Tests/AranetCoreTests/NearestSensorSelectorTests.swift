@@ -78,4 +78,83 @@ struct NearestSensorSelectorTests {
         observe(&selector, "hall", rssi: -80, after: 190)
         #expect(selector.activeSensorID == "hall")
     }
+
+    @Test
+    func singlePacketDoesNotPromoteViaTimerOnlySelection() {
+        var selector = NearestSensorSelector(rssiAlpha: 1.0, switchHoldSeconds: 30.0, activeTimeoutSeconds: 300.0)
+
+        observe(&selector, "office", rssi: -75, after: 0)
+        observe(&selector, "spoof", rssi: -45, after: 10)
+        #expect(selector.activeSensorID == "office")
+
+        // Timer re-evaluations past switchHoldSeconds must not promote without a fresh challenger observation.
+        #expect(selector.select(at: start.addingTimeInterval(45)) == "office")
+        #expect(selector.select(at: start.addingTimeInterval(100)) == "office")
+
+        // A fresh observation at/after hold deadline confirms sustained proximity and promotes.
+        observe(&selector, "spoof", rssi: -45, after: 42)
+        #expect(selector.activeSensorID == "spoof")
+    }
+
+    @Test
+    func unseenPinnedSensorDoesNotFallBackToOtherSensors() {
+        var selector = NearestSensorSelector(rssiAlpha: 1.0)
+        selector.pinnedSensorID = "home-sensor"
+
+        observe(&selector, "stranger", rssi: -40, after: 0)
+        #expect(selector.activeSensorID == nil)
+
+        observe(&selector, "home-sensor", rssi: -80, after: 10)
+        #expect(selector.activeSensorID == "home-sensor")
+    }
+
+    @Test
+    func prunesStaleSensorsAndEnforcesCapacityCap() {
+        var selector = NearestSensorSelector(
+            rssiAlpha: 1.0,
+            activeTimeoutSeconds: 60.0,
+            retentionTimeoutSeconds: 120.0,
+            maxSensors: 3
+        )
+        selector.pinnedSensorID = "pinned"
+
+        observe(&selector, "pinned", rssi: -70, after: 0)
+        observe(&selector, "nearby-1", rssi: -60, after: 0)
+        observe(&selector, "nearby-2", rssi: -65, after: 0)
+        #expect(selector.sensors.count == 3)
+
+        // Weaker newcomer while full of reachable sensors is rejected.
+        observe(&selector, "weak-flood", rssi: -85, after: 5)
+        #expect(selector.sensors.count == 3)
+        #expect(selector.sensors["weak-flood"] == nil)
+
+        // Stronger newcomer evicts the weakest non-pinned reachable sensor.
+        observe(&selector, "strong-new", rssi: -50, after: 6)
+        #expect(selector.sensors.count == 3)
+        #expect(selector.sensors["pinned"] != nil)
+        #expect(selector.sensors["strong-new"] != nil)
+        #expect(selector.sensors["nearby-2"] == nil)
+
+        // After retention window elapses, non-pinned/non-active stale sensors are pruned.
+        selector.prune(at: start.addingTimeInterval(200))
+        #expect(selector.sensors.count == 1)
+        #expect(selector.sensors["pinned"] != nil)
+    }
+
+    @Test
+    func sanitizesAdvertisedSensorNames() {
+        #expect(NearestSensorSelector.sanitizeAdvertisedName("Aranet4\nFake\r\t\u{202E}Name\u{0007}") == "Aranet4 Fake Name")
+        #expect(NearestSensorSelector.sanitizeAdvertisedName("   \n\u{202E}\u{0000}  ") == nil)
+        #expect(NearestSensorSelector.sanitizeAdvertisedName(String(repeating: "A", count: 100))?.count == 64)
+
+        var selector = NearestSensorSelector()
+        selector.observe(
+            id: "s1",
+            advertisedName: "\u{202E}\n\r",
+            rssi: -60,
+            payload: .reading(sample),
+            at: start
+        )
+        #expect(selector.sensors["s1"]?.advertisedName == "Aranet4")
+    }
 }
